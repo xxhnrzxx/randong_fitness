@@ -7,6 +7,7 @@ import 'pages/onboarding_page.dart';
 import 'pages/profile_page.dart';
 import 'pages/stats_page.dart';
 import 'pages/today_page.dart';
+import 'reminder.dart';
 import 'sound.dart';
 import 'store.dart';
 
@@ -19,6 +20,10 @@ Future<void> main() async {
   await store.load();
   // 不阻塞启动：音频初始化失败也只是没有声音
   CoachAudio.init();
+  // 打卡提醒：初始化后挂上数据监听（数据变化时自动对账排期），并先对账一次
+  await ReminderService.init();
+  ReminderService.attach(store);
+  ReminderService.sync(store);
   runApp(FitnessApp(store: store));
 }
 
