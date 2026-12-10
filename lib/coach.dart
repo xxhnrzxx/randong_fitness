@@ -130,6 +130,81 @@ class Program {
   );
 }
 
+/// 进行中的训练存档：训练页每有改动就落盘，App 被杀后能恢复。
+/// slots 与 logs 按下标配对存（items），恢复时动作已被移除的那一对整体丢弃，
+/// 保证两个列表始终对齐。
+class SessionDraft {
+  SessionDraft({
+    required this.start,
+    required this.session,
+    required this.slots,
+    required this.logs,
+    required this.cur,
+    this.restEnd,
+    this.restTotal = 0,
+  });
+
+  /// 训练开始时间（恢复后计时接着走）
+  final DateTime start;
+
+  /// 进入训练时的训练日（名字用来匹配计划轮换，focus/cardio 用来还原页面）
+  final WorkoutSession session;
+
+  /// 当前动作安排（训练中换过动作，以这里为准，不是 session.slots）
+  final List<PlanSlot> slots;
+
+  /// 与 slots 同下标的每组记录
+  final List<ExerciseLog> logs;
+
+  /// 当前动作下标
+  final int cur;
+
+  /// 组间休息结束的绝对时间（null = 不在休息）；恢复时已过期则丢弃
+  final DateTime? restEnd;
+  final int restTotal;
+
+  int get doneSets => logs.fold(0, (s, l) => s + l.doneSets.length);
+
+  Map<String, dynamic> toJson() => {
+    'start': start.toIso8601String(),
+    'session': session.toJson(),
+    'items': [
+      for (var i = 0; i < slots.length; i++) {'slot': slots[i].toJson(), 'log': logs[i].toJson()},
+    ],
+    'cur': cur,
+    if (restEnd != null) 'restEnd': restEnd!.toIso8601String(),
+    'restTotal': restTotal,
+  };
+
+  /// 解析失败 / 动作全被移除时返回 null（当作没有存档）
+  static SessionDraft? fromJson(Map<String, dynamic> m) {
+    try {
+      final slots = <PlanSlot>[];
+      final logs = <ExerciseLog>[];
+      for (final e in m['items'] as List) {
+        final item = e as Map<String, dynamic>;
+        final slot = PlanSlot.fromJson(item['slot'] as Map<String, dynamic>);
+        if (slot == null) continue; // 动作已下架：连同它的记录一起丢弃，保持对齐
+        slots.add(slot);
+        logs.add(ExerciseLog.fromJson(item['log'] as Map<String, dynamic>));
+      }
+      if (slots.isEmpty) return null;
+      final restRaw = m['restEnd'] as String?;
+      return SessionDraft(
+        start: DateTime.parse(m['start'] as String),
+        session: WorkoutSession.fromJson(m['session'] as Map<String, dynamic>),
+        slots: slots,
+        logs: logs,
+        cur: (m['cur'] as int? ?? 0).clamp(0, slots.length - 1),
+        restEnd: restRaw == null ? null : DateTime.tryParse(restRaw),
+        restTotal: m['restTotal'] as int? ?? 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 /// 分化方式
 enum SplitType {
   auto('智能推荐', '根据每周天数和经验自动选择'),
