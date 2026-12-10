@@ -16,16 +16,19 @@ import 'session_summary_page.dart';
 
 /// 健身房训练进行中：逐组记录 + 组间休息计时
 class GymSessionPage extends StatefulWidget {
-  const GymSessionPage({super.key, required this.session});
+  const GymSessionPage({super.key, required this.session, this.draft});
 
   final WorkoutSession session;
+
+  /// 从今日页恢复卡进来时带入的存档；null = 新开一场
+  final SessionDraft? draft;
 
   @override
   State<GymSessionPage> createState() => _GymSessionPageState();
 }
 
 class _GymSessionPageState extends State<GymSessionPage> {
-  final DateTime _start = DateTime.now();
+  late final DateTime _start;
   late List<PlanSlot> _slots;
   late List<Suggestion> _sugs;
   late List<ExerciseLog> _logs;
@@ -43,12 +46,51 @@ class _GymSessionPageState extends State<GymSessionPage> {
   void initState() {
     super.initState();
     final store = StoreScope.read(context);
-    _slots = [...widget.session.slots];
-    _sugs = _slots.map(store.suggestionFor).toList();
-    _logs = [for (var i = 0; i < _slots.length; i++) _newLog(_slots[i], _sugs[i])];
+    // 存档的 slots/logs 必须成对且非空，对不上就当新开一场（不崩）
+    final d = widget.draft;
+    final draft = (d != null && d.slots.isNotEmpty && d.slots.length == d.logs.length) ? d : null;
+    _start = draft?.start ?? DateTime.now();
+    if (draft != null) {
+      _slots = [...draft.slots];
+      _sugs = _slots.map(store.suggestionFor).toList();
+      // 深拷贝一遍，避免页面里的改动直接串到 store 里那份存档对象上
+      _logs = [for (final l in draft.logs) ExerciseLog.fromJson(l.toJson())];
+      _cur = draft.cur.clamp(0, _slots.length - 1);
+      final restEnd = draft.restEnd;
+      if (restEnd != null && restEnd.isAfter(DateTime.now())) {
+        _restEnd = restEnd;
+        _restTotal = draft.restTotal;
+      }
+      // 休息在离开期间已经结束的就不恢复了（restEnd 已过期，自然丢弃）
+    } else {
+      _slots = [...widget.session.slots];
+      _sugs = _slots.map(store.suggestionFor).toList();
+      _logs = [for (var i = 0; i < _slots.length; i++) _newLog(_slots[i], _sugs[i])];
+    }
     _ticker = Timer.periodic(const Duration(milliseconds: 500), (_) => _tick());
     WakelockPlus.enable().catchError((_) {});
-    CoachAudio.say('开始训练，${widget.session.name}。第一个动作，${_describe(0)}');
+    if (draft != null) {
+      CoachAudio.say('欢迎回来，继续训练。当前动作，${_describe(_cur)}');
+    } else {
+      CoachAudio.say('开始训练，${widget.session.name}。第一个动作，${_describe(0)}');
+    }
+  }
+
+  /// 每次改动后把整场训练存档，App 被杀 / 被划掉也能从今日页恢复。
+  /// 注意：dispose 里绝不能调——正常完成是先清存档再跳页，
+  /// dispose 里再存会把已清的存档“复活”。
+  void _persist() {
+    StoreScope.read(context).saveSessionDraft(
+      SessionDraft(
+        start: _start,
+        session: widget.session,
+        slots: _slots,
+        logs: _logs,
+        cur: _cur,
+        restEnd: _restEnd,
+        restTotal: _restTotal,
+      ),
+    );
   }
 
   @override
@@ -94,6 +136,7 @@ class _GymSessionPageState extends State<GymSessionPage> {
     _restEnd = null;
     _lastLeft = null;
     CoachAudio.cue(Sfx.go, _nextSetSpeech());
+    _persist(); // 把已结束的休息从存档里清掉
   }
 
   String _speakReps(PlanSlot s) => s.repsLow == s.repsHigh ? '${s.repsLow}' : '${s.repsLow} 到 ${s.repsHigh}';
@@ -137,6 +180,7 @@ class _GymSessionPageState extends State<GymSessionPage> {
   void _select(int i) {
     if (i == _cur) return;
     setState(() => _cur = i);
+    _persist();
     if (_scroll.hasClients) _scroll.jumpTo(0);
     // 休息中切换动作时，休息结束会播报下一组，这里不抢话
     if (_restEnd == null) CoachAudio.say(_describe(i));
@@ -146,18 +190,23 @@ class _GymSessionPageState extends State<GymSessionPage> {
     final log = _logs[_cur];
     final set = log.sets[i];
     setState(() => set.done = !set.done);
-    if (!set.done) return;
+    if (!set.done) {
+      _persist();
+      return;
+    }
     HapticFeedback.mediumImpact();
     final ex = _slots[_cur].exercise;
     final allDone = List.generate(_slots.length, _complete).every((d) => d);
     if (allDone) {
       _restEnd = null;
       CoachAudio.cue(Sfx.done, '全部做完了！点右上角结束，保存训练');
+      _persist();
       return;
     }
     _restTotal = _slots[_cur].restSeconds;
     _restEnd = DateTime.now().add(Duration(seconds: _restTotal));
     _lastLeft = null;
+    _persist(); // 连休息的结束时间一起存，杀掉 App 回来休息接着倒数
     final rest = '休息 ${speakSeconds(_restTotal)}';
     if (_complete(_cur)) {
       final n = _nextIncomplete();
@@ -176,18 +225,21 @@ class _GymSessionPageState extends State<GymSessionPage> {
         if (!sets[j].done) sets[j].kg = kg;
       }
     });
+    _persist();
   }
 
   void _addSet() {
     final sets = _logs[_cur].sets;
     final last = sets.isNotEmpty ? sets.last : SetLog(kg: _sugs[_cur].kg, reps: _sugs[_cur].reps);
     setState(() => sets.add(SetLog(kg: last.kg, reps: last.reps)));
+    _persist();
   }
 
   void _removeSet() {
     final sets = _logs[_cur].sets;
     if (sets.length <= 1 || sets.last.done) return;
     setState(() => sets.removeLast());
+    _persist();
   }
 
   Future<void> _swap() async {
@@ -240,6 +292,7 @@ class _GymSessionPageState extends State<GymSessionPage> {
       _sugs[_cur] = store.suggestionFor(_slots[_cur]);
       _logs[_cur] = _newLog(_slots[_cur], _sugs[_cur]);
     });
+    _persist();
   }
 
   Future<void> _finish() async {
@@ -247,6 +300,7 @@ class _GymSessionPageState extends State<GymSessionPage> {
       final quit = await _confirm('还没有完成任何一组', '现在结束不会保存记录。', '放弃训练', '继续练');
       if (quit == true && mounted) {
         _saved = true;
+        StoreScope.read(context).clearSessionDraft(); // 明确放弃：清存档
         Navigator.of(context).pop();
       }
       return;
@@ -278,6 +332,7 @@ class _GymSessionPageState extends State<GymSessionPage> {
       durationSeconds: DateTime.now().difference(_start).inSeconds,
       start: _start,
     );
+    store.clearSessionDraft(); // 已落盘成正式记录，存档使命完成
     final newAch = kAchievements.where((a) => !achBefore.contains(a.id) && a.unlocked(store.records)).toList();
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
@@ -328,6 +383,7 @@ class _GymSessionPageState extends State<GymSessionPage> {
     if (!mounted) return;
     if (choice == 'quit') {
       _saved = true;
+      StoreScope.read(context).clearSessionDraft(); // 明确选了不保存：清存档
       Navigator.of(context).pop();
     } else if (choice == 'save') {
       _save();
@@ -550,7 +606,10 @@ class _GymSessionPageState extends State<GymSessionPage> {
           emptySelectionAllowed: true,
           showSelectedIcon: false,
           selected: log.feel == null ? const <Feel>{} : {log.feel!},
-          onSelectionChanged: (s) => setState(() => log.feel = s.isEmpty ? null : s.first),
+          onSelectionChanged: (s) {
+            setState(() => log.feel = s.isEmpty ? null : s.first);
+            _persist();
+          },
         ),
       ],
       const SizedBox(height: 20),
@@ -626,11 +685,22 @@ class _GymSessionPageState extends State<GymSessionPage> {
             child: _Stepper(
               text: '${set.reps}',
               enabled: !set.done,
-              onMinus: set.reps > repStep ? () => setState(() => set.reps -= repStep) : null,
-              onPlus: () => setState(() => set.reps += repStep),
+              onMinus: set.reps > repStep
+                  ? () {
+                      setState(() => set.reps -= repStep);
+                      _persist();
+                    }
+                  : null,
+              onPlus: () {
+                setState(() => set.reps += repStep);
+                _persist();
+              },
               onTapText: () async {
                 final v = await _askNumber('第 ${i + 1} 组${ex.timed ? '秒数' : '次数'}', ex.unit, set.reps.toDouble());
-                if (v != null) setState(() => set.reps = v.round().clamp(1, 999));
+                if (v != null) {
+                  setState(() => set.reps = v.round().clamp(1, 999));
+                  _persist();
+                }
               },
             ),
           ),
@@ -733,11 +803,14 @@ class _GymSessionPageState extends State<GymSessionPage> {
                 ),
               ),
               TextButton(
-                onPressed: () => setState(() {
-                  _restEnd = _restEnd!.add(const Duration(seconds: 30));
-                  _restTotal += 30;
-                  _lastLeft = null;
-                }),
+                onPressed: () {
+                  setState(() {
+                    _restEnd = _restEnd!.add(const Duration(seconds: 30));
+                    _restTotal += 30;
+                    _lastLeft = null;
+                  });
+                  _persist();
+                },
                 child: Text('+30秒', style: TextStyle(color: cs.inversePrimary)),
               ),
               TextButton(
