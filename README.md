@@ -4,6 +4,16 @@
 
 去健身房不知道练什么、不知道动作对不对、练几次就放弃？燃动健身每天告诉你练什么、用动画教你标准动作、根据你的表现自动调整重量，再用打卡、等级和成就让你坚持下去。
 
+## 应用截图
+
+| 选择锻炼方式 | 今日计划 | 动作动画演示 |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/06-workout-mode.png" width="270" alt="选择锻炼方式"> | <img src="docs/screenshots/01-today-plan.png" width="270" alt="今日计划"> | <img src="docs/screenshots/02-exercise-animation.png" width="270" alt="动作动画演示"> |
+
+| 训练中 | 肌肉恢复地图 | 成就 |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/03-workout.png" width="270" alt="训练中"> | <img src="docs/screenshots/04-recovery-map.png" width="270" alt="肌肉恢复地图"> | <img src="docs/screenshots/05-achievements.png" width="270" alt="成就"> |
+
 ## 和市面上的 App 有什么不同
 
 | 痛点 | 常见做法 | 燃动健身 |
