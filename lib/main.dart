@@ -37,6 +37,8 @@ ThemeData buildTheme(Brightness b) {
   return ThemeData(
     colorScheme: cs,
     useMaterial3: true,
+    // 用打包的中文字体（pubspec fonts 声明），避免 Web 版依赖 Google Fonts 回退字体
+    fontFamily: 'NotoSansCJK',
     scaffoldBackgroundColor: cs.surface,
     appBarTheme: AppBarTheme(
       backgroundColor: cs.surface,
