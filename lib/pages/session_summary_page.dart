@@ -1,4 +1,8 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../coach.dart';
 import '../gym_data.dart';
@@ -210,7 +214,29 @@ class SessionSummaryPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 20),
-            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('完成')),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(64, 52)),
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => _SharePreviewDialog(
+                        record: record,
+                        nickname: store.nickname,
+                        streak: store.streak,
+                      ),
+                    ),
+                    icon: const Icon(Icons.ios_share),
+                    label: const Text('分享成绩'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('完成')),
+                ),
+              ],
+            ),
           ],
         ),
       ),
@@ -230,6 +256,200 @@ class SessionSummaryPage extends StatelessWidget {
       title: Text(ex.name, style: const TextStyle(fontWeight: FontWeight.w800)),
       subtitle: Text(text),
       trailing: const Icon(Icons.trending_up, color: Color(0xFF2EB872)),
+    );
+  }
+}
+
+/// 分享预览弹窗：先给用户看卡片长什么样，确认后再调系统分享。
+/// 系统分享不可用（部分浏览器）时，卡片本身也能直接截图保存。
+class _SharePreviewDialog extends StatefulWidget {
+  const _SharePreviewDialog({required this.record, required this.nickname, required this.streak});
+
+  final WorkoutRecord record;
+  final String nickname;
+  final int streak;
+
+  @override
+  State<_SharePreviewDialog> createState() => _SharePreviewDialogState();
+}
+
+class _SharePreviewDialogState extends State<_SharePreviewDialog> {
+  final _cardKey = GlobalKey();
+  bool _busy = false;
+
+  Future<void> _share() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      // 等当前帧画完再截，确保拿到的是完整卡片
+      await WidgetsBinding.instance.endOfFrame;
+      final boundary = _cardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) throw StateError('share card not ready');
+      final image = await boundary.toImage(pixelRatio: 3.0);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) throw StateError('share card encode failed');
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [
+            XFile.fromData(byteData.buffer.asUint8List(), name: 'randong-share.png', mimeType: 'image/png'),
+          ],
+          text: '我在燃动健身完成了「${widget.record.sessionName ?? widget.record.title}」，一起来练！',
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('系统分享不可用，可以直接截图保存这张卡片')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      contentPadding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            RepaintBoundary(
+              key: _cardKey,
+              child: _ShareCard(record: widget.record, nickname: widget.nickname, streak: widget.streak),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '点「分享」发给朋友，也可以截图保存这张卡片',
+              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('关闭')),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+          onPressed: _busy ? null : _share,
+          icon: const Icon(Icons.ios_share, size: 18),
+          label: Text(_busy ? '生成中…' : '分享'),
+        ),
+      ],
+    );
+  }
+}
+
+/// 成绩分享卡：品牌橙渐变竖版卡，和 App 的庆祝视觉保持一致
+class _ShareCard extends StatelessWidget {
+  const _ShareCard({required this.record, required this.nickname, required this.streak});
+
+  final WorkoutRecord record;
+  final String nickname;
+  final int streak;
+
+  @override
+  Widget build(BuildContext context) {
+    final logs = record.logs ?? const <ExerciseLog>[];
+    final volume = record.volume;
+    final names = [for (final l in logs) if (kGymById[l.exerciseId] case final ex?) ex.name];
+    return Container(
+      width: 320,
+      padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: const LinearGradient(
+          colors: [Color(0xFFFF5A36), Color(0xFFFF8A3D), Color(0xFFFFB443)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.local_fire_department, color: Colors.white, size: 22),
+              const SizedBox(width: 6),
+              const Text(
+                '燃动健身',
+                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900),
+              ),
+              const Spacer(),
+              Text(formatDateCn(record.date), style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Text(
+            record.sessionName ?? record.title,
+            style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 4),
+          Text('$nickname 完成了今天的训练', style: const TextStyle(color: Colors.white, fontSize: 14)),
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              children: [
+                _stat('${record.minutes}', '分钟'),
+                _stat('${record.doneSets}', '完成组数'),
+                _stat(
+                  volume >= 1000 ? '${(volume / 1000).toStringAsFixed(1)} 吨' : '${volume.toStringAsFixed(0)} kg',
+                  '训练容量',
+                ),
+                _stat('${record.kcal}', '千卡'),
+              ],
+            ),
+          ),
+          if (names.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text(
+              '${names.take(6).join(' · ')}${names.length > 6 ? ' 等 ${names.length} 个动作' : ''}',
+              style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.5),
+            ),
+          ],
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              if (streak > 0) ...[
+                const Icon(Icons.whatshot, color: Colors.white, size: 16),
+                const SizedBox(width: 4),
+                Text(
+                  '连续打卡 $streak 天',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+                ),
+                const Spacer(),
+              ],
+              const Text('科学开练，坚持就有回报', style: TextStyle(color: Colors.white70, fontSize: 12)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stat(String value, String label) {
+    return Expanded(
+      child: Column(
+        children: [
+          Text(
+            value,
+            style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 2),
+          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11)),
+        ],
+      ),
     );
   }
 }
