@@ -1,8 +1,13 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../coach.dart';
 import '../models.dart';
+import '../reminder.dart';
 import '../sound.dart';
 import '../store.dart';
 import '../widgets/common.dart';
@@ -160,6 +165,13 @@ class ProfilePage extends StatelessWidget {
             ),
           ),
 
+          // —— 打卡提醒 ——
+          const SectionHeader('打卡提醒'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _ReminderCard(store: store),
+          ),
+
           // —— 成就 ——
           SectionHeader('成就 ${kAchievements.where((a) => a.unlocked(store.records)).length}/${kAchievements.length}'),
           Padding(
@@ -242,6 +254,37 @@ class ProfilePage extends StatelessWidget {
                         ),
                     ],
                   ),
+          ),
+
+          // —— 数据备份 ——
+          const SectionHeader('数据备份'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Material(
+              color: cs.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(24),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  ListTile(
+                    contentPadding: const EdgeInsets.fromLTRB(20, 4, 12, 0),
+                    leading: const Icon(Icons.ios_share_outlined),
+                    title: const Text('导出备份'),
+                    subtitle: const Text('把全部训练、体重和设置打包成一个文件保存或分享'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _exportBackup(context, store),
+                  ),
+                  ListTile(
+                    contentPadding: const EdgeInsets.fromLTRB(20, 0, 12, 8),
+                    leading: const Icon(Icons.file_download_outlined),
+                    title: const Text('导入备份'),
+                    subtitle: const Text('选择备份文件恢复数据（会覆盖当前数据）'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _importBackup(context, store),
+                  ),
+                ],
+              ),
+            ),
           ),
 
           // —— 其他 ——
@@ -331,6 +374,86 @@ class ProfilePage extends StatelessWidget {
       ),
     );
     if (ok == true) await store.clearAll();
+  }
+
+  Future<void> _exportBackup(BuildContext context, AppStore store) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final json = jsonEncode(store.exportData());
+      final now = DateTime.now();
+      String two(int n) => n.toString().padLeft(2, '0');
+      final name = 'randong-backup-${now.year}${two(now.month)}${two(now.day)}.json';
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile.fromData(utf8.encode(json), name: name, mimeType: 'application/json')],
+          subject: '燃动健身数据备份',
+          text: '燃动健身数据备份（$name），换手机时在「我的 → 数据备份 → 导入备份」里恢复',
+        ),
+      );
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('导出失败：系统分享不可用')));
+    }
+  }
+
+  Future<void> _importBackup(BuildContext context, AppStore store) async {
+    final messenger = ScaffoldMessenger.of(context);
+    FilePickerResult? picked;
+    try {
+      picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+        withData: true,
+      );
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('打开文件选择失败')));
+      return;
+    }
+    if (picked == null || picked.files.isEmpty) return; // 用户取消选择
+    final bytes = picked.files.first.bytes;
+    if (bytes == null) {
+      messenger.showSnackBar(const SnackBar(content: Text('无法读取所选文件')));
+      return;
+    }
+    Map<String, dynamic> data;
+    try {
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is! Map<String, dynamic>) throw const FormatException('root is not a map');
+      data = decoded;
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('这个文件不是有效的备份文件')));
+      return;
+    }
+    final err = AppStore.checkBackup(data);
+    if (err != null) {
+      messenger.showSnackBar(SnackBar(content: Text(err)));
+      return;
+    }
+    final recordCount = (data['records'] as List).length;
+    final weightCount = (data['weights'] as List).length;
+    final exportedAt = DateTime.tryParse(data['exportedAt'] as String? ?? '');
+    if (!context.mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('导入这份备份？'),
+        content: Text(
+          '将用备份覆盖当前全部数据：共 $recordCount 条训练记录、$weightCount 条体重记录'
+          '${exportedAt != null ? '，备份于 ${exportedAt.year} 年 ${exportedAt.month} 月 ${exportedAt.day} 日' : ''}。\n\n'
+          '当前数据如果没有另行备份，覆盖后无法恢复。',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('覆盖导入'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final result = await store.importData(data);
+    messenger.showSnackBar(SnackBar(content: Text(result ?? '导入成功，数据已恢复')));
   }
 }
 
@@ -697,5 +820,86 @@ class _AchievementGrid extends StatelessWidget {
           ),
       ],
     );
+  }
+}
+
+/// 打卡提醒设置卡：开关（打开时申请通知权限）+ 提醒时间
+class _ReminderCard extends StatelessWidget {
+  const _ReminderCard({required this.store});
+
+  final AppStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final supported = ReminderService.supported;
+    final timeText =
+        '${store.reminderHour.toString().padLeft(2, '0')}:${store.reminderMinute.toString().padLeft(2, '0')}';
+    return Material(
+      color: cs.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(24),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          SwitchListTile(
+            contentPadding: const EdgeInsets.fromLTRB(20, 4, 12, 0),
+            secondary: const Icon(Icons.alarm_outlined),
+            title: const Text('每日打卡提醒'),
+            subtitle: Text(supported ? '到点还没练时提醒你，当天练过就不打扰' : 'Web 版暂不支持系统通知，请用手机 App 接收提醒'),
+            value: supported && store.reminderOn,
+            onChanged: supported ? (v) => _toggle(context, v) : null,
+          ),
+          ListTile(
+            contentPadding: const EdgeInsets.fromLTRB(20, 0, 12, 8),
+            leading: const Icon(Icons.schedule_outlined),
+            title: const Text('提醒时间'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  timeText,
+                  style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w700, color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(width: 4),
+                Icon(Icons.chevron_right, color: cs.outline),
+              ],
+            ),
+            enabled: supported && store.reminderOn,
+            onTap: () => _pickTime(context),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _toggle(BuildContext context, bool v) async {
+    if (!v) {
+      store.updateReminder(on: false);
+      ReminderService.sync(store);
+      return;
+    }
+    final ok = await ReminderService.requestPermission();
+    if (!context.mounted) return;
+    if (!ok) {
+      // 权限被拒：保持关闭并给出去设置的提示，不反复弹系统权限框
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('通知权限没有开启，去系统设置里允许「燃动健身」发送通知后就能用提醒啦')),
+      );
+      return;
+    }
+    store.updateReminder(on: true);
+    ReminderService.sync(store);
+  }
+
+  Future<void> _pickTime(BuildContext context) async {
+    final t = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: store.reminderHour, minute: store.reminderMinute),
+      helpText: '选择每天的提醒时间',
+    );
+    if (t == null) return;
+    store.updateReminder(hour: t.hour, minute: t.minute);
+    ReminderService.sync(store);
   }
 }
