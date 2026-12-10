@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -46,3 +49,15 @@ jobs:
           name: randong-fitness-v${{ steps.ver.outputs.version }}-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          cp build/app/outputs/flutter-apk/app-release.apk "randong-fitness-v${VERSION}.apk"
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            gh release upload "v${VERSION}" "randong-fitness-v${VERSION}.apk" --clobber
+          else
+            gh release create "v${VERSION}" "randong-fitness-v${VERSION}.apk" --title "燃动健身 v${VERSION}" --notes "燃动健身 v${VERSION} 安卓安装包。下载下面的 randong-fitness-v${VERSION}.apk 到安卓手机上，点开安装（需允许“安装未知来源应用”）。数据只保存在手机本地，不联网上传。"
+          fi
