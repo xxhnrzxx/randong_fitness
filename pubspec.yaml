@@ -41,6 +41,13 @@ dependencies:
   wakelock_plus: ^1.8.2
   audioplayers: ^6.8.1
   flutter_tts: ^4.2.5
+  # 数据备份分享 / 成绩卡分享（系统分享面板）
+  share_plus: ^12.0.1
+  # 导入备份时选文件
+  file_picker: ^10.2.0
+  # 每日打卡提醒（本地通知）；timezone 是它的排期计算配套
+  flutter_local_notifications: ^19.5.0
+  timezone: ^0.10.1
 
 dev_dependencies:
   flutter_test:
