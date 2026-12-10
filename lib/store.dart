@@ -69,6 +69,11 @@ class AppStore extends ChangeNotifier {
   bool voiceOn = true;
   bool tapOn = true;
 
+  // —— 打卡提醒（本地通知，见 reminder.dart）——
+  bool reminderOn = false;
+  int reminderHour = 20;
+  int reminderMinute = 30;
+
   Future<void> load() async {
     final p = _prefs = await SharedPreferences.getInstance();
     try {
@@ -95,6 +100,9 @@ class AppStore extends ChangeNotifier {
         soundOn = m['sound'] as bool? ?? true;
         voiceOn = m['voice'] as bool? ?? true;
         tapOn = m['tap'] as bool? ?? true;
+        reminderOn = m['reminder'] as bool? ?? false;
+        reminderHour = m['remH'] as int? ?? 20;
+        reminderMinute = m['remM'] as int? ?? 30;
       }
       final cp = p.getString(_kCustomProgram);
       if (cp != null) {
@@ -130,28 +138,31 @@ class AppStore extends ChangeNotifier {
     weights.sort((a, b) => a.date.compareTo(b.date));
   }
 
+  /// 个人资料 + 设置的序列化（存档与导出备份共用同一份格式）
+  Map<String, dynamic> _profileJson() => {
+    'nickname': nickname,
+    'height': heightCm,
+    'weeklyGoal': weeklyGoal,
+    'onboarded': onboarded,
+    'goal': goal.index,
+    'exp': experience.index,
+    'pushup': pushup.index,
+    'next': nextSession,
+    'split': split.index,
+    'sound': soundOn,
+    'voice': voiceOn,
+    'tap': tapOn,
+    'reminder': reminderOn,
+    'remH': reminderHour,
+    'remM': reminderMinute,
+  };
+
   Future<void> _save() async {
     final p = _prefs;
     if (p == null) return;
     await p.setString(_kRecords, jsonEncode(records.map((e) => e.toJson()).toList()));
     await p.setString(_kWeights, jsonEncode(weights.map((e) => e.toJson()).toList()));
-    await p.setString(
-      _kProfile,
-      jsonEncode({
-        'nickname': nickname,
-        'height': heightCm,
-        'weeklyGoal': weeklyGoal,
-        'onboarded': onboarded,
-        'goal': goal.index,
-        'exp': experience.index,
-        'pushup': pushup.index,
-        'next': nextSession,
-        'split': split.index,
-        'sound': soundOn,
-        'voice': voiceOn,
-        'tap': tapOn,
-      }),
-    );
+    await p.setString(_kProfile, jsonEncode(_profileJson()));
     final c = _custom;
     if (c == null) {
       await p.remove(_kCustomProgram);
@@ -241,6 +252,9 @@ class AppStore extends ChangeNotifier {
     _program = null;
     _custom = null;
     sessionDraft = null;
+    reminderOn = false;
+    reminderHour = 20;
+    reminderMinute = 30;
     notifyListeners();
     await _prefs?.clear();
   }
@@ -260,6 +274,120 @@ class AppStore extends ChangeNotifier {
     sessionDraft = null;
     notifyListeners();
     await _prefs?.remove(_kSessionDraft);
+  }
+
+  // —— 打卡提醒设置 ——
+  void updateReminder({bool? on, int? hour, int? minute}) {
+    if (on != null) reminderOn = on;
+    if (hour != null) reminderHour = hour;
+    if (minute != null) reminderMinute = minute;
+    _commit();
+  }
+
+  // —— 数据备份（导出 / 导入）——
+  /// 备份格式版本。格式不兼容变更时 +1，旧版 App 会拒绝导入新备份。
+  static const int kBackupVersion = 1;
+
+  /// 全部数据打包成一个可 JSON 序列化的备份对象（不含进行中训练存档）。
+  Map<String, dynamic> exportData() => {
+    'app': 'randong_fitness',
+    'version': kBackupVersion,
+    'exportedAt': DateTime.now().toIso8601String(),
+    'profile': _profileJson(),
+    'records': records.map((e) => e.toJson()).toList(),
+    'weights': weights.map((e) => e.toJson()).toList(),
+    'customProgram': _custom?.toJson(),
+  };
+
+  /// 校验备份结构并试解析全部记录，通过返回 null，否则返回给用户看的错误描述。
+  static String? checkBackup(Map<String, dynamic> data) {
+    if (data['app'] != 'randong_fitness') return '这不是燃动健身的备份文件';
+    final v = data['version'];
+    if (v is! int) return '备份文件格式不正确（缺少版本号）';
+    if (v > kBackupVersion) return '这份备份来自更新版本的燃动健身，请先升级 App 再导入';
+    if (data['records'] is! List || data['weights'] is! List || data['profile'] is! Map) {
+      return '备份文件不完整，缺少必要数据';
+    }
+    try {
+      for (final e in data['records'] as List) {
+        WorkoutRecord.fromJson(e as Map<String, dynamic>);
+      }
+      for (final e in data['weights'] as List) {
+        WeightEntry.fromJson(e as Map<String, dynamic>);
+      }
+      final cp = data['customProgram'];
+      if (cp != null) Program.fromJson(cp as Map<String, dynamic>);
+    } catch (_) {
+      return '备份数据已损坏，无法导入';
+    }
+    return null;
+  }
+
+  /// 用备份整体替换当前数据。先全部解析到临时变量，成功后才落盘，
+  /// 失败返回错误描述且不改动现有数据。
+  Future<String?> importData(Map<String, dynamic> data) async {
+    final err = checkBackup(data);
+    if (err != null) return err;
+    try {
+      final newRecords = (data['records'] as List)
+          .map((e) => WorkoutRecord.fromJson(e as Map<String, dynamic>))
+          .toList();
+      final newWeights = (data['weights'] as List)
+          .map((e) => WeightEntry.fromJson(e as Map<String, dynamic>))
+          .toList();
+      Program? newCustom;
+      final cp = data['customProgram'];
+      if (cp is Map<String, dynamic>) {
+        final prog = Program.fromJson(cp);
+        if (prog.sessions.isNotEmpty) newCustom = prog;
+      }
+      final m = data['profile'] as Map<String, dynamic>;
+      int enumAt(num? v, int len) => (v?.toInt() ?? 0).clamp(0, len - 1);
+      final pNickname = m['nickname'] as String? ?? '健身达人';
+      final pHeight = (m['height'] as num?)?.toDouble() ?? 170.0;
+      final pWeeklyGoal = (m['weeklyGoal'] as num?)?.toInt() ?? 3;
+      final pOnboarded = m['onboarded'] as bool? ?? false;
+      final pGoal = Goal.values[enumAt(m['goal'] as num?, Goal.values.length)];
+      final pExperience = Experience.values[enumAt(m['exp'] as num?, Experience.values.length)];
+      final pPushup = PushupLevel.values[enumAt(m['pushup'] as num?, PushupLevel.values.length)];
+      final pSplit = SplitType.values[enumAt(m['split'] as num?, SplitType.values.length)];
+      final pNext = (m['next'] as num?)?.toInt() ?? 0;
+      final pSound = m['sound'] as bool? ?? true;
+      final pVoice = m['voice'] as bool? ?? true;
+      final pTap = m['tap'] as bool? ?? true;
+      final pReminder = m['reminder'] as bool? ?? false;
+      final pRemH = ((m['remH'] as num?)?.toInt() ?? 20).clamp(0, 23);
+      final pRemM = ((m['remM'] as num?)?.toInt() ?? 30).clamp(0, 59);
+
+      records = newRecords;
+      weights = newWeights;
+      nickname = pNickname;
+      heightCm = pHeight;
+      weeklyGoal = pWeeklyGoal;
+      onboarded = pOnboarded;
+      goal = pGoal;
+      experience = pExperience;
+      pushup = pPushup;
+      split = pSplit;
+      nextSession = pNext;
+      soundOn = pSound;
+      voiceOn = pVoice;
+      tapOn = pTap;
+      reminderOn = pReminder;
+      reminderHour = pRemH;
+      reminderMinute = pRemM;
+      _custom = newCustom;
+      _program = null;
+      if (nextSession >= program.sessions.length) nextSession = 0;
+      // 备份不含进行中训练：旧存档与导入后的计划对不上，一并清掉避免恢复错乱
+      sessionDraft = null;
+      await _prefs?.remove(_kSessionDraft);
+      _syncAudio();
+      _commit();
+      return null;
+    } catch (_) {
+      return '导入失败：备份数据无法解析';
+    }
   }
 
   // —— 统计 ——
