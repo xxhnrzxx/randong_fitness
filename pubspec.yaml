@@ -65,6 +65,15 @@ flutter:
   uses-material-design: true
   assets:
     - assets/sounds/
+  # 中文字体打包进 App：Web 版若不打包字体，引擎会去 Google Fonts 拉回退字体，
+  # 国内网络拉不到就只剩图形没有文字。字体文件较大未随仓库分发，
+  # 构建前需把两个 woff2 放到 assets/fonts/（见 README「Web 版构建」一节）。
+  fonts:
+    - family: NotoSansCJK
+      fonts:
+        - asset: assets/fonts/NotoSansCJK-Regular.woff2
+        - asset: assets/fonts/NotoSansCJK-Bold.woff2
+          weight: 700
 
   # To add assets to your application, add an assets section, like this:
   # assets:
