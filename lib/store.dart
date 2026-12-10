@@ -41,11 +41,15 @@ class AppStore extends ChangeNotifier {
   static const _kWeights = 'weights_v1';
   static const _kProfile = 'profile_v1';
   static const _kCustomProgram = 'custom_program_v1';
+  static const _kSessionDraft = 'session_v1';
 
   SharedPreferences? _prefs;
 
   List<WorkoutRecord> records = [];
   List<WeightEntry> weights = [];
+
+  /// 进行中的训练存档（当天的才保留，见 load）
+  SessionDraft? sessionDraft;
   String nickname = '健身达人';
   double heightCm = 170;
   int weeklyGoal = 3;
@@ -96,6 +100,16 @@ class AppStore extends ChangeNotifier {
       if (cp != null) {
         final prog = Program.fromJson(jsonDecode(cp) as Map<String, dynamic>);
         if (prog.sessions.isNotEmpty) _custom = prog;
+      }
+      final sd = p.getString(_kSessionDraft);
+      if (sd != null) {
+        final draft = SessionDraft.fromJson(jsonDecode(sd) as Map<String, dynamic>);
+        // 只恢复当天的训练：昨天的存档直接清掉，不弹恢复卡打扰用户
+        if (draft != null && sameDay(draft.start, DateTime.now())) {
+          sessionDraft = draft;
+        } else {
+          await p.remove(_kSessionDraft);
+        }
       }
     } catch (_) {
       // 数据损坏时回退到默认值，不阻塞启动
@@ -226,8 +240,26 @@ class AppStore extends ChangeNotifier {
     nextSession = 0;
     _program = null;
     _custom = null;
+    sessionDraft = null;
     notifyListeners();
     await _prefs?.clear();
+  }
+
+  // —— 进行中训练存档 ——
+  /// 训练页每次改动后调用：只写存档这一个 key，不动其它数据。
+  /// notify 是为了让今日页的恢复卡在返回时立刻出现 / 消失。
+  Future<void> saveSessionDraft(SessionDraft draft) async {
+    sessionDraft = draft;
+    notifyListeners();
+    await _prefs?.setString(_kSessionDraft, jsonEncode(draft.toJson()));
+  }
+
+  /// 训练正常完成、或用户明确放弃时调用
+  Future<void> clearSessionDraft() async {
+    if (sessionDraft == null) return;
+    sessionDraft = null;
+    notifyListeners();
+    await _prefs?.remove(_kSessionDraft);
   }
 
   // —— 统计 ——
