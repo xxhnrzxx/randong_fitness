@@ -73,6 +73,27 @@ flutter build apk --release
 
 > 当前 release 包使用 Flutter 默认的 debug 签名，适合自己和朋友安装；上架应用商店前需在 `android/app/build.gradle.kts` 中配置正式签名。
 
+## Web 版构建（离线 / 国内网络必读）
+
+Web 版有两个外网 CDN 依赖，不处理的话在国内网络（或任何连不上 Google 的网络）打开就是白屏 / 没有文字：
+
+1. **CanvasKit 渲染引擎**：默认构建会让页面运行时去 `www.gstatic.com` 拉 CanvasKit。构建时必须加 `--no-web-resources-cdn`，让它改用产物自带的本地 `canvaskit/`：
+
+   ```bash
+   flutter build web --release --no-web-resources-cdn
+   # 或直接跑仓库脚本（会先检查字体是否就位）：
+   bash tool/build_web.sh
+   ```
+
+2. **中文字体**：App 的 UI 字体已在 `pubspec.yaml` 里声明为打包字体（family `NotoSansCJK`，主题里已指定），但字体文件体积大（两个 woff2 合计约 23 MB）未随仓库分发。构建前先把下面两个文件放到 `assets/fonts/`，缺了它们 `flutter build` 会直接报缺资源：
+
+   - `assets/fonts/NotoSansCJK-Regular.woff2`
+   - `assets/fonts/NotoSansCJK-Bold.woff2`
+
+   来源：Noto Sans CJK SC 的 Regular / Bold，从系统字体（Debian/Ubuntu 的 `fonts-noto-cjk` 包里的 `NotoSansCJK-Regular.ttc` / `NotoSansCJK-Bold.ttc` 提取 SC 字面转 WOFF2）或 Noto CJK 官方发布均可，文件名保持一致即可。
+
+   > 移动端（Android / iOS）构建同样需要这两个文件就位；装到手机上后若该字体加载不了，系统会自动回退到手机自带中文字体，不影响使用。
+
 ## 代码结构
 
 ```
