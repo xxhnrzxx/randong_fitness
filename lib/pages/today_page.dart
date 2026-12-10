@@ -72,6 +72,21 @@ class TodayPage extends StatelessWidget {
             child: LevelCard(xp: store.totalXp, compact: true, onTap: () => onNavigate(3)),
           ),
 
+          // —— 未完成训练恢复（App 被杀 / 被划掉后，存档还在就能接着练）——
+          if (store.sessionDraft != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: _ResumeCard(
+                draft: store.sessionDraft!,
+                onResume: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => GymSessionPage(session: store.sessionDraft!.session, draft: store.sessionDraft),
+                  ),
+                ),
+                onDiscard: () => _discardDraft(context, store),
+              ),
+            ),
+
           // —— 教练说 ——
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -164,6 +179,25 @@ class TodayPage extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _discardDraft(BuildContext context, AppStore store) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('放弃这场训练？'),
+        content: const Text('已记录的组不会保存。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('再想想')),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('放弃'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) store.clearSessionDraft();
   }
 
   String _coachMessage(AppStore store, WorkoutSession session, double readiness, WorkoutRecord? doneToday) {
@@ -487,6 +521,60 @@ class _MiniAction extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 未完成训练的恢复卡：显示在今日页顶部
+class _ResumeCard extends StatelessWidget {
+  const _ResumeCard({required this.draft, required this.onResume, required this.onDiscard});
+
+  final SessionDraft draft;
+  final VoidCallback onResume;
+  final VoidCallback onDiscard;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final elapsed = DateTime.now().difference(draft.start).inSeconds;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
+      decoration: BoxDecoration(
+        color: cs.secondaryContainer,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: cs.secondary.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.history, size: 20, color: cs.onSecondaryContainer),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '有一场未完成的训练',
+                  style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w800, color: cs.onSecondaryContainer),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${draft.session.name} · 已完成 ${draft.doneSets} 组 · 已练 ${formatMinutes(elapsed)}',
+            style: tt.bodyMedium?.copyWith(color: cs.onSecondaryContainer),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(onPressed: onDiscard, child: const Text('放弃')),
+              const SizedBox(width: 8),
+              FilledButton(onPressed: onResume, child: const Text('继续训练')),
+            ],
+          ),
+        ],
       ),
     );
   }
