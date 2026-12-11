@@ -41,7 +41,7 @@ jobs:
         run: flutter pub get
 
       - name: Decode signing keystore
-                run: base64 -d android/keystore.b64 > "$RUNNER_TEMP/randong-release.p12"
+        run: base64 -d android/keystore.b64 > "$RUNNER_TEMP/randong-release.p12"
                 
       - name: Build release APK
         env:
