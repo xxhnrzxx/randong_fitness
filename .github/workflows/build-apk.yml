@@ -40,7 +40,17 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/randong-release.p12"
+
       - name: Build release APK
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/randong-release.p12
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: flutter build apk --release
 
       - name: Upload APK artifact
@@ -59,5 +69,5 @@ jobs:
           if gh release view "v${VERSION}" >/dev/null 2>&1; then
             gh release upload "v${VERSION}" "randong-fitness-v${VERSION}.apk" --clobber
           else
-            gh release create "v${VERSION}" "randong-fitness-v${VERSION}.apk" --title "燃动健身 v${VERSION}" --notes "燃动健身 v${VERSION} 安卓安装包。下载下面的 randong-fitness-v${VERSION}.apk 到安卓手机上，点开安装（需允许“安装未知来源应用”）。数据只保存在手机本地，不联网上传。"
+            gh release create "v${VERSION}" "randong-fitness-v${VERSION}.apk" --title "燃动健身 v${VERSION}" --notes "自动构建：randong-fitness-v${VERSION}.apk"
           fi
